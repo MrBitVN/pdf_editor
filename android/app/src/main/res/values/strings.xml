@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PDF Reader &amp; Easy Editor</string>
+    <string name="title_activity_main">PDF Reader &amp; Easy Editor</string>
+    <string name="package_name">com.sparktech.pdfeditor</string>
+    <string name="custom_url_scheme">com.sparktech.pdfeditor</string>
+</resources>
