@@ -48,7 +48,7 @@ export function cleanFontName(fontName: string): string {
 
 /**
  * Normalizes text to Unicode NFC form (Canonical Decomposition, followed by Canonical Composition)
- * to ensure Vietnamese diacritics (dấu tiếng Việt) are unified into standard precomposed glyphs.
+ * to ensure extended diacritics are unified into standard precomposed glyphs.
  */
 export function normalizeVietnameseText(text: string): string {
   if (!text) return '';
@@ -70,7 +70,7 @@ export function resolveFont(originalFont: string, newText: string): ResolvedFont
   const isBold = /bold|black|heavy/i.test(originalFont);
   const isItalic = /italic|oblique/i.test(originalFont);
 
-  // Check if text contains non-ASCII characters (like Vietnamese or accents)
+  // Check if text contains non-ASCII characters
   const hasExtendedChars = /[^\x00-\x7F]/.test(normalized);
 
   // 1. If original font is a subset and text has extended characters, original font cannot be used safely
@@ -81,7 +81,7 @@ export function resolveFont(originalFont: string, newText: string): ResolvedFont
         return {
           fontFamily: target,
           isFallback: true,
-          warning: `Font gốc là subset (${originalFont}). Đã dùng font thay thế: ${target.split(',')[0].replace(/"/g, '')}`,
+          warning: `Original font is a subset (${originalFont}). Using fallback font: ${target.split(',')[0].replace(/"/g, '')}`,
           isBold,
           isItalic,
         };
@@ -93,7 +93,7 @@ export function resolveFont(originalFont: string, newText: string): ResolvedFont
       return {
         fontFamily: '"Noto Serif", "Liberation Serif", serif',
         isFallback: true,
-        warning: 'Font gốc thiếu glyph dấu tiếng Việt. Đã dùng font Serif thay thế (Noto Serif).',
+        warning: 'Original font lacks extended glyphs. Using fallback Serif font (Noto Serif).',
         isBold,
         isItalic,
       };
@@ -101,7 +101,7 @@ export function resolveFont(originalFont: string, newText: string): ResolvedFont
       return {
         fontFamily: '"JetBrains Mono", monospace',
         isFallback: true,
-        warning: 'Đã dùng font Monospace thay thế.',
+        warning: 'Using fallback Monospace font.',
         isBold,
         isItalic,
       };
@@ -109,9 +109,9 @@ export function resolveFont(originalFont: string, newText: string): ResolvedFont
 
     // Default sans-serif fallback
     return {
-      fontFamily: 'Roboto, "Be Vietnam Pro", sans-serif',
+      fontFamily: 'Roboto, sans-serif',
       isFallback: true,
-      warning: 'Đã dùng font thay thế hỗ trợ tiếng Việt (Roboto / Be Vietnam Pro).',
+      warning: 'Using fallback Sans-Serif font (Roboto).',
       isBold,
       isItalic,
     };
@@ -134,7 +134,7 @@ export function resolveFont(originalFont: string, newText: string): ResolvedFont
     return {
       fontFamily: '"Noto Serif", serif',
       isFallback: true,
-      warning: 'Đã dùng font Noto Serif thay thế.',
+      warning: 'Using fallback Noto Serif font.',
       isBold,
       isItalic,
     };
@@ -142,7 +142,7 @@ export function resolveFont(originalFont: string, newText: string): ResolvedFont
     return {
       fontFamily: '"JetBrains Mono", monospace',
       isFallback: true,
-      warning: 'Đã dùng font JetBrains Mono thay thế.',
+      warning: 'Using fallback JetBrains Mono font.',
       isBold,
       isItalic,
     };

@@ -131,7 +131,7 @@ export function reflowText(text: string, options: ReflowOptions): ReflowResult {
   // Check collision if expanding downwards
   if (strategy === 'expand_down' && hasOverflow && options.existingBlocks) {
     // Collision detection with adjacent blocks below
-    collisionWarning = 'Văn bản mới dài hơn khung cũ và đang mở rộng xuống dưới.';
+    collisionWarning = 'New text exceeds the original box height and is expanding downwards.';
   }
 
   // If truncate strategy

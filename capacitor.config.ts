@@ -7,6 +7,14 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'https',
   },
+  ios: {
+    contentInset: 'never',
+    backgroundColor: '#0b0f19',
+    scrollEnabled: false,
+  },
+  android: {
+    backgroundColor: '#0b0f19',
+  },
   plugins: {
     Share: {},
     Filesystem: {},

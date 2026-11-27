@@ -182,7 +182,7 @@ const selectPage = (pageNum: number) => {
 </script>
 
 <template>
-  <!-- 1. Header gọn: Back, Tên file, Undo/Redo, Xuất -->
+  <!-- 1. Compact Header: Back, Filename, Undo/Redo, Export -->
   <header class="mobile-app-header glass-panel">
     <!-- Back Button -->
     <button
@@ -351,7 +351,7 @@ const selectPage = (pageNum: number) => {
 </template>
 
 <style scoped>
-/* 1. Header gọn gàng */
+/* 1. Compact Header */
 .mobile-app-header {
   position: relative;
   z-index: 50;
@@ -478,7 +478,7 @@ const selectPage = (pageNum: number) => {
   display: none;
 }
 
-/* 2. Thanh công cụ chính dưới cùng (Canva Thumb Zone) */
+/* 2. Bottom Main Toolbar (Canva Thumb Zone) */
 .canva-bottom-bar {
   position: absolute;
   bottom: 0;

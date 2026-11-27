@@ -8,6 +8,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
+        window?.backgroundColor = UIColor(red: 11/255, green: 15/255, blue: 25/255, alpha: 1)
+        window?.overrideUserInterfaceStyle = .dark
         window?.rootViewController = CAPBridgeViewController()
         window?.makeKeyAndVisible()
 
