@@ -5,7 +5,6 @@ import type {
   BBox,
   EngineType,
   WorkerRequest,
-  WorkerResponse,
   IPdfEngineAdapter,
 } from '../types/pdfEngine';
 import { HybridPdfAdapter } from './engineAdapters/hybridAdapter';
@@ -22,7 +21,13 @@ export class PdfEngine implements IPdfEngineAdapter {
   private fallbackAdapter: HybridPdfAdapter | null = null;
 
   private constructor() {
-    this.initWorker();
+    // Use HybridPdfAdapter directly so pdf.js worker + fetch('/fonts/...') work
+    // reliably on iOS WKWebView and Android WebView without nested-worker failures.
+    this.fallbackToDirect();
+  }
+
+  public isLoaded(): boolean {
+    return this.fallbackAdapter ? this.fallbackAdapter.isLoaded() : false;
   }
 
   public static getInstance(): PdfEngine {
@@ -30,40 +35,6 @@ export class PdfEngine implements IPdfEngineAdapter {
       PdfEngine.instance = new PdfEngine();
     }
     return PdfEngine.instance;
-  }
-
-  private initWorker() {
-    try {
-      if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
-        this.worker = new Worker(
-          new URL('../workers/pdfEngine.worker.ts', import.meta.url),
-          { type: 'module' }
-        );
-
-        this.worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
-          const { id, success, data, error } = e.data;
-          const pending = this.pendingRequests.get(id);
-          if (pending) {
-            this.pendingRequests.delete(id);
-            if (success) {
-              pending.resolve(data);
-            } else {
-              pending.reject(new Error(error || 'Worker operation failed'));
-            }
-          }
-        };
-
-        this.worker.onerror = (err) => {
-          console.warn('PdfEngine worker error, falling back to direct adapter:', err);
-          this.fallbackToDirect();
-        };
-      } else {
-        this.fallbackToDirect();
-      }
-    } catch (err) {
-      console.warn('Failed to start worker, using direct adapter:', err);
-      this.fallbackToDirect();
-    }
   }
 
   private fallbackToDirect() {

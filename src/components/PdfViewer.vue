@@ -26,6 +26,9 @@ import {
   Trash2,
   AlertCircle,
   X,
+  Check,
+  Bold,
+  Italic,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
@@ -42,13 +45,79 @@ let fabricCanvas: Canvas | null = null;
 
 // Error toast state
 const errorMessage = ref<string | null>(null);
+let errorTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showError = (msg: string) => {
   errorMessage.value = msg;
+  if (errorTimer) clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => {
+    errorMessage.value = null;
+  }, 5000);
 };
 
 const clearError = () => {
+  if (errorTimer) clearTimeout(errorTimer);
   errorMessage.value = null;
+};
+
+// Google Docs-style Inline Text Editor state
+const isInlineEditing = ref(false);
+const inlineEditorText = ref('');
+const docsEditorInputRef = ref<HTMLTextAreaElement | null>(null);
+const inlineColors = ['#111827', '#2563eb', '#ef4444', '#10b981', '#7c3aed'];
+
+const openInlineEditor = (tb: any) => {
+  if (!tb || tb.type !== 'textbox') return;
+  selectedObject.value = tb;
+  inlineEditorText.value = tb.text || '';
+  isInlineEditing.value = true;
+  floatingMenuPos.value.visible = false;
+  pdfStore.setActiveTool('text');
+  pdfStore.updateToolSettings({
+    fontSize: Math.round((tb.fontSize || 14) / pdfStore.scale),
+    color: (tb.fill as string) || '#111827',
+    isBold: tb.fontWeight === 'bold',
+    isItalic: tb.fontStyle === 'italic',
+  });
+  nextTick(() => {
+    docsEditorInputRef.value?.focus();
+  });
+};
+
+const syncInlineEditorToCanvas = () => {
+  if (!selectedObject.value || !fabricCanvas) return;
+  const tb = selectedObject.value;
+  tb.set('text', inlineEditorText.value);
+  if (tb.__pdfData) tb.__pdfData.isModified = true;
+  fabricCanvas.renderAll();
+  pdfStore.setHistoryState(true, false);
+};
+
+const finishInlineEditor = () => {
+  if (!isInlineEditing.value) return;
+  syncInlineEditorToCanvas();
+  isInlineEditing.value = false;
+  docsEditorInputRef.value?.blur();
+  if (selectedObject.value) {
+    updateFloatingMenu(selectedObject.value);
+  }
+};
+
+const adjustInlineFontSize = (delta: number) => {
+  const nextSize = Math.min(Math.max(pdfStore.toolSettings.fontSize + delta, 8), 72);
+  pdfStore.updateToolSettings({ fontSize: nextSize });
+};
+
+const toggleInlineBold = () => {
+  pdfStore.updateToolSettings({ isBold: !pdfStore.toolSettings.isBold });
+};
+
+const toggleInlineItalic = () => {
+  pdfStore.updateToolSettings({ isItalic: !pdfStore.toolSettings.isItalic });
+};
+
+const setInlineColor = (color: string) => {
+  pdfStore.updateToolSettings({ color });
 };
 
 // Store fabric objects and deleted IDs per page
@@ -72,24 +141,28 @@ const triggerBrowse = () => {
 const loadPdfBuffer = async (file: File, buffer: ArrayBuffer) => {
   pdfStore.setLoading(true);
   clearError();
+  isInlineEditing.value = false;
   try {
-    // 1. Load document purely with pdf.js (Never blocked by secondary engines)
+    // 1. Load document with pdf.js
     const { numPages, pages } = await pdfService.loadDocument(buffer.slice(0));
 
     pageFabricObjects.clear();
     pageDeletedObjects.clear();
     pageInitializedSet.clear();
 
+    pdfStore.setActiveTool('select');
     pdfStore.setDocument(file, buffer.slice(0), numPages, pages);
 
-    // 2. Background init of engine for editing/export without blocking viewer
-    pdfEngine.openDocument(buffer.slice(0)).catch((err) => {
-      console.warn('PDF engine background initialization note:', err);
-    });
+    // 2. Initialize editing/export engine reliably
+    try {
+      await pdfEngine.openDocument(buffer.slice(0));
+    } catch (err) {
+      console.warn('PDF engine initialization note:', err);
+    }
 
-    nextTick(() => {
-      fitToWidth();
-    });
+    await nextTick();
+    fitToWidth();
+    await renderCurrentPage();
   } catch (err: any) {
     console.error('Failed to open PDF document:', err);
     showError(`Failed to open PDF document: ${err.message || 'Invalid or corrupted file.'}`);
@@ -192,9 +265,8 @@ const initFabricCanvas = () => {
   fabricCanvas.on('mouse:down', (opt) => {
     const now = Date.now();
     const target = opt.target as any;
-    if (now - lastTapTime < 320 && target && target.type === 'textbox') {
-      target.enterEditing();
-      fabricCanvas?.renderAll();
+    if (now - lastTapTime < 340 && target && target.type === 'textbox') {
+      openInlineEditor(target);
     }
     lastTapTime = now;
   });
@@ -289,6 +361,9 @@ const renderCurrentPage = async () => {
       } else {
         // Try extracting text blocks for Canva-style editing, but NEVER fail page viewing if extraction errors
         try {
+          if (!pdfEngine.isLoaded() && pdfStore.arrayBuffer) {
+            await pdfEngine.openDocument(pdfStore.arrayBuffer.slice(0));
+          }
           const blocks = await pdfEngine.getTextBlocks(currentPage);
           const scale = pdfStore.scale;
 
@@ -443,8 +518,7 @@ const fitToWidth = () => {
 // Canva Floating Menu Actions
 const handleEditSelectedText = () => {
   if (selectedObject.value && selectedObject.value.type === 'textbox') {
-    selectedObject.value.enterEditing();
-    fabricCanvas?.renderAll();
+    openInlineEditor(selectedObject.value);
   }
 };
 
@@ -525,9 +599,9 @@ const addNewTextbox = () => {
 
   fabricCanvas.add(tb);
   fabricCanvas.setActiveObject(tb);
-  tb.enterEditing();
   fabricCanvas.renderAll();
   pdfStore.setHistoryState(true, false);
+  openInlineEditor(tb);
 };
 
 // Insert Shape
@@ -632,6 +706,12 @@ const exportDocument = async () => {
 
   try {
     pdfStore.setLoading(true);
+    clearError();
+    finishInlineEditor();
+
+    if (!pdfEngine.isLoaded()) {
+      await pdfEngine.openDocument(pdfStore.arrayBuffer.slice(0));
+    }
 
     if (fabricCanvas) {
       fabricCanvas.discardActiveObject();
@@ -844,6 +924,58 @@ const loadSamplePdf = async () => {
       <button class="toast-close-btn" title="Dismiss" @click="clearError">
         <X :size="16" />
       </button>
+    </div>
+
+    <!-- Google Docs-Style Inline Text Editor (Always visible above mobile keyboard) -->
+    <div v-if="isInlineEditing" class="docs-inline-editor glass-panel" @mousedown.stop @touchstart.stop>
+      <div class="docs-editor-header">
+        <span class="docs-editor-title">Edit Text</span>
+        <button id="btn-docs-done" class="docs-done-btn" @click="finishInlineEditor">
+          <Check :size="16" />
+          <span>Done</span>
+        </button>
+      </div>
+      <textarea
+        ref="docsEditorInputRef"
+        v-model="inlineEditorText"
+        class="docs-editor-textarea"
+        rows="3"
+        placeholder="Type text here..."
+        @input="syncInlineEditorToCanvas"
+      ></textarea>
+      <div class="docs-editor-toolbar">
+        <button
+          class="docs-fmt-btn"
+          :class="{ active: pdfStore.toolSettings.isBold }"
+          title="Bold"
+          @click="toggleInlineBold"
+        >
+          <Bold :size="15" />
+        </button>
+        <button
+          class="docs-fmt-btn"
+          :class="{ active: pdfStore.toolSettings.isItalic }"
+          title="Italic"
+          @click="toggleInlineItalic"
+        >
+          <Italic :size="15" />
+        </button>
+        <div class="docs-size-group">
+          <button class="docs-fmt-btn" title="Decrease font size" @click="adjustInlineFontSize(-2)">A-</button>
+          <span class="docs-size-val">{{ pdfStore.toolSettings.fontSize }}</span>
+          <button class="docs-fmt-btn" title="Increase font size" @click="adjustInlineFontSize(2)">A+</button>
+        </div>
+        <div class="docs-colors-group">
+          <button
+            v-for="c in inlineColors"
+            :key="c"
+            class="docs-color-dot"
+            :class="{ active: pdfStore.toolSettings.color === c }"
+            :style="{ backgroundColor: c }"
+            @click="setInlineColor(c)"
+          ></button>
+        </div>
+      </div>
     </div>
 
     <!-- Empty State Hero -->
@@ -1267,9 +1399,138 @@ const loadSamplePdf = async () => {
 }
 
 /* Ensure Fabric textarea doesn't cause mobile zoom */
-:deep(.fabric-textarea) {
+:deep(.fabric-textarea),
+:deep([data-fabric='textarea']) {
   font-size: 16px !important;
   opacity: 0;
   pointer-events: none;
+}
+
+/* Google Docs-Style Inline Text Editor */
+.docs-inline-editor {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  z-index: 120;
+  background: rgba(17, 24, 39, 0.97);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  border-radius: 14px;
+  padding: 10px 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.docs-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.docs-editor-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #a5b4fc;
+  letter-spacing: 0.02em;
+}
+
+.docs-done-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.docs-editor-textarea {
+  width: 100%;
+  min-height: 72px;
+  max-height: 140px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(11, 15, 25, 0.9);
+  color: #f8fafc;
+  font-size: 16px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+  font-family: inherit;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.docs-editor-textarea:focus {
+  border-color: #6366f1;
+}
+
+.docs-editor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.docs-fmt-btn {
+  min-width: 36px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.docs-fmt-btn.active {
+  background: rgba(99, 102, 241, 0.35);
+  color: #ffffff;
+  border: 1px solid rgba(99, 102, 241, 0.6);
+}
+
+.docs-size-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.docs-size-val {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  min-width: 22px;
+  text-align: center;
+}
+
+.docs-colors-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.docs-color-dot {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+}
+
+.docs-color-dot.active {
+  border-color: #ffffff;
+  transform: scale(1.15);
 }
 </style>

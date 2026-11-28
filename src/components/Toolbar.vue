@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { usePdfStore } from '../stores/pdfStore';
-import { pdfService } from '../services/pdfService';
-import { pdfEngine } from '../services/pdfEngine';
 import BottomSheet from './BottomSheet.vue';
 import type { ToolMode } from '../types/pdf';
 import {
@@ -26,6 +24,7 @@ import {
 const emit = defineEmits<{
   (e: 'open-signature'): void;
   (e: 'insert-image', dataUrl: string): void;
+  (e: 'open-file', file: File, buffer: ArrayBuffer): void;
   (e: 'undo'): void;
   (e: 'redo'): void;
   (e: 'back'): void;
@@ -53,16 +52,10 @@ const handleFileChange = async (event: Event) => {
     if (file.type === 'application/pdf' || file.name.endsWith('.pdf')) {
       try {
         const buffer = await file.arrayBuffer();
-        const { numPages, pages } = await pdfService.loadDocument(buffer.slice(0));
-        pdfStore.setDocument(file, buffer.slice(0), numPages, pages);
-
-        // Background initialization of engine, never blocking viewing
-        pdfEngine.openDocument(buffer.slice(0)).catch((e) => {
-          console.warn('Engine background load warning:', e);
-        });
+        emit('open-file', file, buffer);
       } catch (err) {
-        console.error('Error opening file:', err);
-        alert('Could not open this PDF file.');
+        console.error('Error reading file:', err);
+        alert('Could not read this PDF file.');
       }
     } else {
       alert('Please select a valid PDF file.');

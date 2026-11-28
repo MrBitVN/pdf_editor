@@ -44,6 +44,10 @@ const handleUndo = () => {
   pdfViewerRef.value?.undo();
 };
 
+const handleOpenFile = (file: File, buffer: ArrayBuffer) => {
+  pdfViewerRef.value?.loadPdfBuffer(file, buffer);
+};
+
 const handleBack = () => {
   if (pdfStore.hasDocument) {
     if (confirm('Do you want to close the current document?')) {
@@ -63,6 +67,7 @@ onMounted(() => {
     <Toolbar
       @open-signature="openSignatureModal"
       @insert-image="handleInsertImage"
+      @open-file="handleOpenFile"
       @back="handleBack"
       @export="handleExport"
       @add-text="handleAddText"

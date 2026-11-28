@@ -26,6 +26,10 @@ export class HybridPdfAdapter implements IPdfEngineAdapter {
   private cachedBlocks: Map<number, TextBlock[]> = new Map();
   private modifiedPages: Set<number> = new Set();
 
+  isLoaded(): boolean {
+    return this.pdfLibDoc !== null && this.pdfDoc !== null;
+  }
+
   async openDocument(
     buffer: ArrayBuffer
   ): Promise<{ numPages: number; pages: { width: number; height: number }[] }> {
@@ -34,12 +38,10 @@ export class HybridPdfAdapter implements IPdfEngineAdapter {
     this.pageDimensions.clear();
     this.modifiedPages.clear();
 
-    // 1. Load in pdf.js for extraction (use clone to prevent detachment)
+    // 1. Load in pdf.js for extraction (use clone to prevent detachment, offline-safe)
     const pdfJsData = new Uint8Array(this.originalBuffer.slice(0));
     const loadingTask = pdfjsLib.getDocument({
       data: pdfJsData,
-      cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/cmaps/',
-      cMapPacked: true,
     });
     this.pdfDoc = await loadingTask.promise;
 
@@ -163,7 +165,16 @@ export class HybridPdfAdapter implements IPdfEngineAdapter {
 
     const blocks = await this.getTextBlocks(pageIndex);
     const targetBlockIndex = blocks.findIndex((b) => b.id === blockId);
-    if (targetBlockIndex === -1) throw new Error(`Block ${blockId} not found`);
+    if (targetBlockIndex === -1) {
+      // Fallback: add as new text if original block wasn't found in cache
+      await this.addText(
+        pageIndex,
+        newText,
+        style?.bbox || { x: 50, y: 50, width: 300, height: 30 },
+        style
+      );
+      return;
+    }
 
     const block = blocks[targetBlockIndex];
     const page = this.pdfLibDoc.getPage(pageIndex - 1);
