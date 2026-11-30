@@ -9,6 +9,9 @@ import {
   Textbox,
   Rect,
   Circle,
+  Line,
+  Triangle,
+  Group,
   FabricImage,
   PencilBrush,
 } from 'fabric';
@@ -120,10 +123,12 @@ const setInlineColor = (color: string) => {
   pdfStore.updateToolSettings({ color });
 };
 
-// Store fabric objects and deleted IDs per page
+// Store fabric objects, scale, and deleted IDs per page
 const pageFabricObjects = new Map<number, any[]>();
+const pageSavedScale = new Map<number, number>();
 const pageDeletedObjects = new Map<number, string[]>();
 const pageInitializedSet = new Set<number>();
+let activeRenderId = 0;
 
 // Selected object & floating Canva menu
 const selectedObject = ref<any>(null);
@@ -147,6 +152,7 @@ const loadPdfBuffer = async (file: File, buffer: ArrayBuffer) => {
     const { numPages, pages } = await pdfService.loadDocument(buffer.slice(0));
 
     pageFabricObjects.clear();
+    pageSavedScale.clear();
     pageDeletedObjects.clear();
     pageInitializedSet.clear();
 
@@ -161,8 +167,11 @@ const loadPdfBuffer = async (file: File, buffer: ArrayBuffer) => {
     }
 
     await nextTick();
+    const prevScale = pdfStore.scale;
     fitToWidth();
-    await renderCurrentPage();
+    if (pdfStore.scale === prevScale) {
+      await renderCurrentPage();
+    }
   } catch (err: any) {
     console.error('Failed to open PDF document:', err);
     showError(`Failed to open PDF document: ${err.message || 'Invalid or corrupted file.'}`);
@@ -182,6 +191,7 @@ const handleFileInput = async (e: Event) => {
       showError(`Could not read file: ${err.message || 'File read error.'}`);
     }
   }
+  target.value = '';
 };
 
 const configureObjectControls = (obj: any) => {
@@ -213,22 +223,26 @@ const configureObjectControls = (obj: any) => {
 };
 
 const updateFloatingMenu = (target?: any) => {
-  if (!target || !annotationCanvasRef.value) {
+  if (!target || !fabricCanvas) {
     floatingMenuPos.value.visible = false;
     selectedObject.value = null;
     return;
   }
   selectedObject.value = target;
 
+  const canvasW = fabricCanvas.getWidth();
+  const canvasH = fabricCanvas.getHeight();
   const bound = target.getBoundingRect();
-  const left = bound.left + bound.width / 2;
+  const rawLeft = bound.left + bound.width / 2;
+  const clampedLeft = Math.max(85, Math.min(rawLeft, Math.max(85, canvasW - 85)));
+
   let top = bound.top - 50;
   if (top < 10) {
-    top = bound.top + bound.height + 12;
+    top = Math.min(bound.top + bound.height + 12, Math.max(12, canvasH - 50));
   }
 
   floatingMenuPos.value = {
-    left,
+    left: clampedLeft,
     top,
     visible: true,
     isText: target.type === 'textbox',
@@ -237,7 +251,7 @@ const updateFloatingMenu = (target?: any) => {
   if (target.type === 'textbox') {
     pdfStore.setActiveTool('text');
     pdfStore.updateToolSettings({
-      fontSize: Math.round(target.fontSize / pdfStore.scale),
+      fontSize: Math.round(((target.fontSize || 14) * (target.scaleY || 1)) / pdfStore.scale),
       color: target.fill || '#111827',
       isBold: target.fontWeight === 'bold',
       isItalic: target.fontStyle === 'italic',
@@ -294,13 +308,26 @@ const initFabricCanvas = () => {
     updateFloatingMenu(e.target);
   });
 
+  fabricCanvas.on('object:rotating', (e) => {
+    updateFloatingMenu(e.target);
+  });
+
   fabricCanvas.on('object:modified', (e) => {
     const target = e.target as any;
     if (target?.__pdfData) {
       target.__pdfData.isModified = true;
     }
+    saveCurrentPageFabricState();
     updateFloatingMenu(target);
     pdfStore.setHistoryState(true, false);
+  });
+
+  fabricCanvas.on('path:created', (e: any) => {
+    if (e.path) {
+      configureObjectControls(e.path);
+      saveCurrentPageFabricState();
+      pdfStore.setHistoryState(true, false);
+    }
   });
 
   fabricCanvas.on('text:changed', (e) => {
@@ -308,6 +335,7 @@ const initFabricCanvas = () => {
     if (target?.__pdfData) {
       target.__pdfData.isModified = true;
     }
+    saveCurrentPageFabricState();
     pdfStore.setHistoryState(true, false);
   });
 
@@ -318,17 +346,22 @@ const saveCurrentPageFabricState = () => {
   if (!fabricCanvas) return;
   const objects = fabricCanvas.getObjects();
   pageFabricObjects.set(pdfStore.currentPage, [...objects]);
+  pageSavedScale.set(pdfStore.currentPage, pdfStore.scale);
 };
 
 // Render current PDF page
 const renderCurrentPage = async () => {
   if (!pdfCanvasRef.value || !pdfStore.hasDocument) return;
 
+  const renderId = ++activeRenderId;
+
   try {
     pdfStore.setLoading(true);
 
-    if (fabricCanvas) {
+    if (fabricCanvas && pageInitializedSet.has(pdfStore.currentPage)) {
       saveCurrentPageFabricState();
+    }
+    if (fabricCanvas) {
       fabricCanvas.clear();
       floatingMenuPos.value.visible = false;
       selectedObject.value = null;
@@ -342,6 +375,8 @@ const renderCurrentPage = async () => {
       pdfStore.scale
     );
 
+    if (renderId !== activeRenderId) return;
+
     // 2. Sync annotation overlay
     if (!fabricCanvas) {
       initFabricCanvas();
@@ -351,28 +386,44 @@ const renderCurrentPage = async () => {
       fabricCanvas.setDimensions({ width, height });
 
       const currentPage = pdfStore.currentPage;
+      const newScale = pdfStore.scale;
       const isAlreadyInit = pageInitializedSet.has(currentPage);
 
       if (isAlreadyInit && pageFabricObjects.has(currentPage)) {
         const savedObjs = pageFabricObjects.get(currentPage) || [];
+        const oldScale = pageSavedScale.get(currentPage) || newScale;
+        const ratio = oldScale > 0 ? newScale / oldScale : 1;
+
         for (const obj of savedObjs) {
+          if (Math.abs(ratio - 1) > 0.001) {
+            obj.set({
+              left: (obj.left || 0) * ratio,
+              top: (obj.top || 0) * ratio,
+              scaleX: (obj.scaleX || 1) * ratio,
+              scaleY: (obj.scaleY || 1) * ratio,
+            });
+            obj.setCoords();
+          }
           fabricCanvas.add(obj);
         }
+        pageSavedScale.set(currentPage, newScale);
       } else {
-        // Try extracting text blocks for Canva-style editing, but NEVER fail page viewing if extraction errors
+        // Extract text blocks for direct editing, but NEVER fail page viewing if extraction errors
         try {
           if (!pdfEngine.isLoaded() && pdfStore.arrayBuffer) {
             await pdfEngine.openDocument(pdfStore.arrayBuffer.slice(0));
           }
+          if (renderId !== activeRenderId) return;
+
           const blocks = await pdfEngine.getTextBlocks(currentPage);
-          const scale = pdfStore.scale;
+          if (renderId !== activeRenderId) return;
 
           for (const block of blocks) {
             const tb = new Textbox(block.text, {
-              left: Math.round(block.bbox.x * scale),
-              top: Math.round(block.bbox.y * scale),
-              width: Math.max(Math.round(block.bbox.width * scale), 36),
-              fontSize: Math.max(Math.round(block.fontSize * scale), 10),
+              left: Math.round(block.bbox.x * newScale),
+              top: Math.round(block.bbox.y * newScale),
+              width: Math.max(Math.round(block.bbox.width * newScale), 40),
+              fontSize: Math.max(Math.round(block.fontSize * newScale), 10),
               fontFamily: block.fontName?.toLowerCase().includes('serif')
                 ? 'Georgia, serif'
                 : 'Inter, Roboto, sans-serif',
@@ -407,10 +458,13 @@ const renderCurrentPage = async () => {
       fabricCanvas.renderAll();
     }
   } catch (err: any) {
+    if (renderId !== activeRenderId) return;
     console.error('Failed to render PDF page:', err);
     showError(`Error rendering page: ${err.message || 'Page render error.'}`);
   } finally {
-    pdfStore.setLoading(false);
+    if (renderId === activeRenderId) {
+      pdfStore.setLoading(false);
+    }
   }
 };
 
@@ -526,8 +580,8 @@ const handleDuplicateSelected = () => {
   if (!selectedObject.value || !fabricCanvas) return;
   selectedObject.value.clone().then((cloned: any) => {
     cloned.set({
-      left: cloned.left + 20,
-      top: cloned.top + 20,
+      left: (cloned.left || 0) + 20,
+      top: (cloned.top || 0) + 20,
       evented: true,
     });
     configureObjectControls(cloned);
@@ -540,8 +594,11 @@ const handleDuplicateSelected = () => {
       };
     }
     fabricCanvas!.add(cloned);
+    fabricCanvas!.bringObjectToFront(cloned);
     fabricCanvas!.setActiveObject(cloned);
     fabricCanvas!.renderAll();
+    saveCurrentPageFabricState();
+    updateFloatingMenu(cloned);
     pdfStore.setHistoryState(true, false);
   });
 };
@@ -558,21 +615,22 @@ const handleDeleteSelected = () => {
   fabricCanvas.remove(target);
   fabricCanvas.discardActiveObject();
   fabricCanvas.renderAll();
+  saveCurrentPageFabricState();
   floatingMenuPos.value.visible = false;
   selectedObject.value = null;
   pdfStore.setHistoryState(true, false);
 };
 
-// Add new Textbox (Canva Style)
+// Add new Textbox (Google Docs / Canva Style)
 const addNewTextbox = () => {
-  if (!fabricCanvas || !annotationCanvasRef.value) return;
+  if (!fabricCanvas) return;
   const scale = pdfStore.scale;
-  const canvasWidth = annotationCanvasRef.value.width;
-  const canvasHeight = annotationCanvasRef.value.height;
+  const canvasWidth = fabricCanvas.getWidth() || 320;
+  const canvasHeight = fabricCanvas.getHeight() || 480;
 
   const width = Math.min(240 * scale, canvasWidth * 0.75);
-  const left = (canvasWidth - width) / 2;
-  const top = canvasHeight * 0.35;
+  const left = Math.max(16, (canvasWidth - width) / 2);
+  const top = Math.max(40, canvasHeight * 0.3);
 
   const tb = new Textbox('Type text here...', {
     left,
@@ -598,94 +656,153 @@ const addNewTextbox = () => {
   };
 
   fabricCanvas.add(tb);
+  fabricCanvas.bringObjectToFront(tb);
   fabricCanvas.setActiveObject(tb);
   fabricCanvas.renderAll();
+  saveCurrentPageFabricState();
   pdfStore.setHistoryState(true, false);
   openInlineEditor(tb);
 };
 
-// Insert Shape
-const insertShape = (shapeType: 'rect' | 'circle') => {
-  if (!fabricCanvas || !annotationCanvasRef.value) return;
+// Insert Shape (Rect, Circle, Arrow, Line, Mosaic)
+const insertShape = (shapeType: 'rect' | 'circle' | 'arrow' | 'line' | 'mosaic') => {
+  if (!fabricCanvas) return;
   const scale = pdfStore.scale;
-  const canvasWidth = annotationCanvasRef.value.width;
-  const canvasHeight = annotationCanvasRef.value.height;
+  const canvasWidth = fabricCanvas.getWidth() || 320;
+  const canvasHeight = fabricCanvas.getHeight() || 480;
   const size = Math.min(130 * scale, canvasWidth * 0.45);
+  const centerX = canvasWidth / 2;
+  const centerY = canvasHeight * 0.4;
+  const strokeColor = pdfStore.toolSettings.color || '#2563eb';
+  const strokeW = Math.max(2, pdfStore.toolSettings.strokeWidth * 1.5);
 
   let shape: any;
   if (shapeType === 'rect') {
     shape = new Rect({
-      left: (canvasWidth - size) / 2,
-      top: (canvasHeight - size * 0.75) / 2,
+      left: centerX - size / 2,
+      top: centerY - (size * 0.75) / 2,
       width: size,
       height: size * 0.75,
       fill: 'transparent',
-      stroke: pdfStore.toolSettings.color || '#2563eb',
-      strokeWidth: pdfStore.toolSettings.strokeWidth * 1.5,
+      stroke: strokeColor,
+      strokeWidth: strokeW,
     });
-  } else {
+  } else if (shapeType === 'circle') {
     shape = new Circle({
-      left: (canvasWidth - size) / 2,
-      top: (canvasHeight - size) / 2,
+      left: centerX - size / 2,
+      top: centerY - size / 2,
       radius: size / 2,
       fill: 'transparent',
-      stroke: pdfStore.toolSettings.color || '#2563eb',
-      strokeWidth: pdfStore.toolSettings.strokeWidth * 1.5,
+      stroke: strokeColor,
+      strokeWidth: strokeW,
+    });
+  } else if (shapeType === 'line') {
+    shape = new Line([0, 0, size, 0], {
+      left: centerX - size / 2,
+      top: centerY,
+      stroke: strokeColor,
+      strokeWidth: strokeW,
+    });
+  } else if (shapeType === 'arrow') {
+    const line = new Line([0, 0, size, 0], {
+      stroke: strokeColor,
+      strokeWidth: strokeW,
+      originY: 'center',
+    });
+    const head = new Triangle({
+      width: 16,
+      height: 16,
+      fill: strokeColor,
+      left: size,
+      top: 0,
+      angle: 90,
+      originX: 'center',
+      originY: 'center',
+    });
+    shape = new Group([line, head], {
+      left: centerX - size / 2,
+      top: centerY - 8,
+    });
+  } else {
+    // Mosaic / Redact privacy box
+    shape = new Rect({
+      left: centerX - size / 2,
+      top: centerY - 24,
+      width: size,
+      height: 48,
+      fill: '#111827',
+      stroke: '#374151',
+      strokeWidth: 1,
     });
   }
 
   configureObjectControls(shape);
   fabricCanvas.add(shape);
+  fabricCanvas.bringObjectToFront(shape);
   fabricCanvas.setActiveObject(shape);
+  pdfStore.setActiveTool('select');
   fabricCanvas.renderAll();
+  saveCurrentPageFabricState();
+  updateFloatingMenu(shape);
   pdfStore.setHistoryState(true, false);
 };
 
 // Insert Signature
 const insertSignatureImage = async (dataUrl: string) => {
-  if (!fabricCanvas || !annotationCanvasRef.value) return;
+  if (!fabricCanvas) return;
   try {
     const img = await FabricImage.fromURL(dataUrl);
-    const canvasWidth = annotationCanvasRef.value.width;
-    const canvasHeight = annotationCanvasRef.value.height;
+    const canvasWidth = fabricCanvas.getWidth() || 320;
+    const canvasHeight = fabricCanvas.getHeight() || 480;
     const targetWidth = Math.min(200, canvasWidth * 0.55);
     const scale = targetWidth / (img.width || 200);
     img.scale(scale);
     img.set({
-      left: (canvasWidth - targetWidth) / 2,
-      top: (canvasHeight - (img.height || 100) * scale) / 2,
+      left: Math.max(16, (canvasWidth - targetWidth) / 2),
+      top: Math.max(32, (canvasHeight - (img.height || 100) * scale) * 0.4),
     });
     configureObjectControls(img);
     fabricCanvas.add(img);
+    fabricCanvas.bringObjectToFront(img);
     fabricCanvas.setActiveObject(img);
+    pdfStore.setActiveTool('select');
     fabricCanvas.renderAll();
+    saveCurrentPageFabricState();
+    updateFloatingMenu(img);
     pdfStore.setHistoryState(true, false);
-  } catch (err) {
+  } catch (err: any) {
     console.error('Error inserting signature image:', err);
+    showError('Could not insert signature image.');
   }
 };
 
 // Insert Image
 const insertImage = async (dataUrl: string) => {
-  if (!fabricCanvas || !annotationCanvasRef.value) return;
+  if (!fabricCanvas) return;
   try {
     const img = await FabricImage.fromURL(dataUrl);
-    const canvasWidth = annotationCanvasRef.value.width;
-    const canvasHeight = annotationCanvasRef.value.height;
-    const targetWidth = Math.min(280, canvasWidth * 0.7);
-    const scale = targetWidth / (img.width || 280);
+    const canvasWidth = fabricCanvas.getWidth() || 320;
+    const canvasHeight = fabricCanvas.getHeight() || 480;
+    const targetWidth = Math.min(240, canvasWidth * 0.65);
+    const scale = targetWidth / (img.width || 240);
     img.scale(scale);
+    const displayHeight = (img.height || 180) * scale;
     img.set({
-      left: (canvasWidth - targetWidth) / 2,
-      top: (canvasHeight - (img.height || 180) * scale) / 2,
+      left: Math.max(16, (canvasWidth - targetWidth) / 2),
+      top: Math.max(32, Math.min(canvasHeight * 0.35, (canvasHeight - displayHeight) / 2)),
     });
     configureObjectControls(img);
     fabricCanvas.add(img);
+    fabricCanvas.bringObjectToFront(img);
     fabricCanvas.setActiveObject(img);
+    pdfStore.setActiveTool('select');
     fabricCanvas.renderAll();
+    saveCurrentPageFabricState();
+    updateFloatingMenu(img);
     pdfStore.setHistoryState(true, false);
-  } catch (err) {
+  } catch (err: any) {
     console.error('Error inserting image:', err);
+    showError('Could not insert image.');
   }
 };
 
@@ -694,9 +811,21 @@ const undo = () => {
   if (!fabricCanvas) return;
   const objects = fabricCanvas.getObjects();
   if (objects.length > 0) {
-    const last = objects[objects.length - 1];
+    const last = objects[objects.length - 1] as any;
+    if (last.__pdfData?.isOriginal) {
+      const page = pdfStore.currentPage;
+      const deleted = pageDeletedObjects.get(page) || [];
+      deleted.push(last.__pdfData.id);
+      pageDeletedObjects.set(page, deleted);
+    }
+    if (selectedObject.value === last) {
+      floatingMenuPos.value.visible = false;
+      selectedObject.value = null;
+      fabricCanvas.discardActiveObject();
+    }
     fabricCanvas.remove(last);
     fabricCanvas.renderAll();
+    saveCurrentPageFabricState();
   }
 };
 

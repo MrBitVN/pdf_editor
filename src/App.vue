@@ -36,7 +36,7 @@ const handleAddText = () => {
   pdfViewerRef.value?.addNewTextbox();
 };
 
-const handleInsertShape = (shapeType: 'rect' | 'circle') => {
+const handleInsertShape = (shapeType: 'rect' | 'circle' | 'arrow' | 'line' | 'mosaic') => {
   pdfViewerRef.value?.insertShape(shapeType);
 };
 

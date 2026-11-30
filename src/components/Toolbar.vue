@@ -19,6 +19,7 @@ import {
   EyeOff,
   Layers,
   FolderOpen,
+  MousePointer2,
 } from 'lucide-vue-next';
 
 const emit = defineEmits<{
@@ -30,7 +31,7 @@ const emit = defineEmits<{
   (e: 'back'): void;
   (e: 'export'): void;
   (e: 'add-text'): void;
-  (e: 'insert-shape', shapeType: 'rect' | 'circle'): void;
+  (e: 'insert-shape', shapeType: 'rect' | 'circle' | 'arrow' | 'line' | 'mosaic'): void;
 }>();
 
 const pdfStore = usePdfStore();
@@ -49,7 +50,11 @@ const handleFileChange = async (event: Event) => {
   const target = event.target as HTMLInputElement;
   if (target.files && target.files[0]) {
     const file = target.files[0];
-    if (file.type === 'application/pdf' || file.name.endsWith('.pdf')) {
+    const isPdf =
+      file.type.includes('pdf') ||
+      file.name.toLowerCase().endsWith('.pdf') ||
+      file.type === '';
+    if (isPdf) {
       try {
         const buffer = await file.arrayBuffer();
         emit('open-file', file, buffer);
@@ -61,6 +66,7 @@ const handleFileChange = async (event: Event) => {
       alert('Please select a valid PDF file.');
     }
   }
+  target.value = '';
 };
 
 const triggerImageInput = () => {
@@ -80,6 +86,7 @@ const handleImageChange = (event: Event) => {
     };
     reader.readAsDataURL(file);
   }
+  target.value = '';
 };
 
 const handleShareOrSave = async () => {
@@ -100,6 +107,7 @@ interface CanvaTool {
 }
 
 const canvaTools: CanvaTool[] = [
+  { id: 'tool-select', mode: 'select', label: 'Select', icon: MousePointer2 },
   { id: 'tool-text', mode: 'text', label: 'Text', icon: Type },
   { id: 'tool-draw', mode: 'draw', label: 'Draw', icon: PenTool },
   {
@@ -144,6 +152,8 @@ const canvaTools: CanvaTool[] = [
 const handleToolClick = (tool: CanvaTool) => {
   if (tool.id === 'tool-text') {
     emit('add-text');
+  } else if (tool.id === 'tool-mosaic') {
+    emit('insert-shape', 'mosaic');
   }
   if (tool.action) {
     tool.action();
@@ -160,10 +170,15 @@ const shapesList = [
 ];
 
 const selectShape = (shapeMode: ToolMode) => {
-  if (shapeMode === 'rect' || shapeMode === 'circle') {
+  if (
+    shapeMode === 'rect' ||
+    shapeMode === 'circle' ||
+    shapeMode === 'arrow' ||
+    shapeMode === 'line'
+  ) {
     emit('insert-shape', shapeMode);
   }
-  pdfStore.setActiveTool(shapeMode);
+  pdfStore.setActiveTool('select');
   isShapesSheetOpen.value = false;
 };
 

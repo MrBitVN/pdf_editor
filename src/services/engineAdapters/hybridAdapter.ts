@@ -49,6 +49,7 @@ export class HybridPdfAdapter implements IPdfEngineAdapter {
     const pdfLibData = new Uint8Array(this.originalBuffer.slice(0));
     this.pdfLibDoc = await PDFDocument.load(pdfLibData, {
       updateMetadata: false,
+      ignoreEncryption: true,
     });
 
     const pagesInfo: { width: number; height: number }[] = [];
