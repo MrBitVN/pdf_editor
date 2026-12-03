@@ -1,0 +1,76 @@
+name: Build iOS IPA (Swift)
+
+on:
+  push:
+    branches: [master, main]
+    tags: ['v*']
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+jobs:
+  build-ios-ipa:
+    name: Build iOS IPA (Swift)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Sync Capacitor iOS (Swift)
+        run: npx cap sync ios
+
+      - name: Resolve Swift Package Manager dependencies
+        run: |
+          cd ios/App
+          xcodebuild -resolvePackageDependencies \
+            -project App.xcodeproj \
+            -scheme App
+
+      - name: Build iOS App (Swift + CapApp-SPM)
+        run: |
+          cd ios/App
+          xcodebuild -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            clean build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
+
+      - name: Package & Verify IPA
+        run: |
+          APP_PATH="ios/App/build/DerivedData/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: App.app not found at $APP_PATH"
+            exit 1
+          fi
+          mkdir -p build-output/Payload
+          cp -R "$APP_PATH" build-output/Payload/
+          cd build-output
+          zip -ry PDF-Editor-ios.ipa Payload
+          rm -rf Payload
+          ls -lh PDF-Editor-ios.ipa
+          unzip -t PDF-Editor-ios.ipa > /dev/null
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Editor-ios-ipa
+          path: build-output/PDF-Editor-ios.ipa
+          retention-days: 30
