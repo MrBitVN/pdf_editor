@@ -219,14 +219,14 @@ const selectPage = (pageNum: number) => {
       <input
         ref="fileInput"
         type="file"
-        accept="application/pdf"
+        accept=".pdf,application/pdf"
         class="hidden-input"
         @change="handleFileChange"
       />
       <input
         ref="imageInput"
         type="file"
-        accept="image/*"
+        accept="image/*,.png,.jpg,.jpeg,.webp"
         class="hidden-input"
         @change="handleImageChange"
       />
@@ -483,7 +483,13 @@ const selectPage = (pageNum: number) => {
 }
 
 .hidden-input {
-  display: none;
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* 2. Bottom Main Toolbar (Canva Thumb Zone) */

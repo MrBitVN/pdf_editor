@@ -49,14 +49,22 @@ export class PdfService {
     }
 
     const page = await this.pdfDoc.getPage(pageNumber);
-    // DPR for high-resolution mobile screens
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const viewport = page.getViewport({ scale: scale * dpr });
+    // DPR for high-resolution mobile screens, capped to prevent iOS WKWebView >16MP blank canvas
+    const rawDpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const baseViewport = page.getViewport({ scale });
+    const maxPixels = 12_000_000;
+    const basePixels = baseViewport.width * baseViewport.height;
+    const safeDpr =
+      basePixels * rawDpr * rawDpr > maxPixels
+        ? Math.max(1, Math.sqrt(maxPixels / Math.max(1, basePixels)))
+        : rawDpr;
+
+    const viewport = page.getViewport({ scale: scale * safeDpr });
 
     const physWidth = Math.floor(viewport.width);
     const physHeight = Math.floor(viewport.height);
-    const cssWidth = Math.floor(viewport.width / dpr);
-    const cssHeight = Math.floor(viewport.height / dpr);
+    const cssWidth = Math.floor(baseViewport.width);
+    const cssHeight = Math.floor(baseViewport.height);
 
     canvas.width = physWidth;
     canvas.height = physHeight;

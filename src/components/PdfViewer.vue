@@ -71,6 +71,9 @@ const inlineColors = ['#111827', '#2563eb', '#ef4444', '#10b981', '#7c3aed'];
 
 const openInlineEditor = (tb: any) => {
   if (!tb || tb.type !== 'textbox') return;
+  if (tb.isEditing) {
+    tb.exitEditing?.();
+  }
   selectedObject.value = tb;
   inlineEditorText.value = tb.text || '';
   isInlineEditing.value = true;
@@ -101,6 +104,7 @@ const finishInlineEditor = () => {
   syncInlineEditorToCanvas();
   isInlineEditing.value = false;
   docsEditorInputRef.value?.blur();
+  pdfStore.setActiveTool('select');
   if (selectedObject.value) {
     updateFloatingMenu(selectedObject.value);
   }
@@ -327,6 +331,14 @@ const initFabricCanvas = () => {
       configureObjectControls(e.path);
       saveCurrentPageFabricState();
       pdfStore.setHistoryState(true, false);
+    }
+  });
+
+  fabricCanvas.on('text:editing:entered', (e: any) => {
+    const target = e.target as any;
+    if (target && target.type === 'textbox') {
+      target.exitEditing?.();
+      openInlineEditor(target);
     }
   });
 
@@ -1039,7 +1051,7 @@ const loadSamplePdf = async () => {
     <input
       ref="fileInput"
       type="file"
-      accept="application/pdf"
+      accept=".pdf,application/pdf"
       class="hidden-input"
       @change="handleFileInput"
     />
@@ -1218,7 +1230,13 @@ const loadSamplePdf = async () => {
 }
 
 .hidden-input {
-  display: none;
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Toast Error Banner */
